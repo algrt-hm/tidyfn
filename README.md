@@ -9,10 +9,14 @@ Just copy 'n' paste to rename
 ## Usage
 
 ```
-tidyfn            # scan current directory
-tidyfn -r         # also recurse into subdirectories
-tidyfn -s         # stats mode: per-folder rename counts (also --stats)
+tidyfn                 # scan current directory
+tidyfn file1 file2 ... # only rename the specified files
+tidyfn -r              # also recurse into subdirectories
+tidyfn -r dir1 ...     # recurse into specified directories (and files)
+tidyfn -s              # stats mode: per-folder rename counts (also --stats)
 ```
+
+Pass one or more file or directory paths to restrict renaming to just those entries (e.g. `tidyfn *.pdf`, `tidyfn "Messy File.txt"`, or `tidyfn "./Some.Folder_(2026)"`). Without `-r`, a directory argument renames only the directory itself (using directory naming rules, deepest-first when nested); with `-r`, it also recurses into its contents first, and any arguments inside another directory argument are folded into that directory's scan. Paths in other directories are supported too — only the basename is renamed, and collisions are still checked against all existing entries in each entry's parent directory. Use `--` before names starting with `-` (e.g. `tidyfn -- "-weird file.txt"`).
 
 In recursive mode (`-r`), subdirectories are also renamed (after their contents), with extra rules:
 

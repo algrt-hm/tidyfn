@@ -362,6 +362,259 @@ else
   pass
 fi
 
+# --- Test 25: explicit filename args — only specified files are renamed ---
+t="$TMPDIR_BASE/t25"
+mkdir -p "$t"
+touch "$t/Pick Me!.txt" "$t/And Me Too.pdf" "$t/Leave Alone!.txt"
+out=$(run_in "$t" "Pick Me!.txt" "And Me Too.pdf")
+if echo "$out" | grep -q 'Leave Alone'; then
+  fail "unlisted file was renamed" "no Leave Alone in output" "$out"
+elif ! echo "$out" | grep -q '"Pick Me!.txt" "Pick_Me.txt"'; then
+  fail "first specified file not renamed" "Pick_Me.txt" "$out"
+elif ! echo "$out" | grep -q '"And Me Too.pdf" "And_Me_Too.pdf"'; then
+  fail "second specified file not renamed" "And_Me_Too.pdf" "$out"
+else
+  pass
+fi
+
+# --- Test 26: explicit filename args with directory prefix (relative & absolute) ---
+t="$TMPDIR_BASE/t26"
+mkdir -p "$t/sub\$dir"
+touch "$t/sub\$dir/Messy File.txt" "$t/sub\$dir/Other Bad.txt"
+out_rel=$(run_in "$t" "sub\$dir/Messy File.txt")
+out_abs=$("$TIDYFN" "$t/sub\$dir/Messy File.txt" 2>&1)
+if echo "$out_rel" | grep -q 'Other Bad'; then
+  fail "unlisted sibling in subdir renamed" "no Other Bad" "$out_rel"
+elif ! echo "$out_rel" | grep -q '"sub\\\$dir/Messy File.txt" "sub\\\$dir/Messy_File.txt"'; then
+  fail "relative subdir path wrong or unescaped" "escaped sub\$dir prefix" "$out_rel"
+elif ! echo "$out_abs" | grep -q "\"$t/sub\\\\\$dir/Messy File.txt\" \"$t/sub\\\\\$dir/Messy_File.txt\""; then
+  fail "absolute path rename wrong" "absolute path with Messy_File.txt" "$out_abs"
+else
+  pass
+fi
+
+# --- Test 27: explicit filename args — collision with existing sibling & between args ---
+t="$TMPDIR_BASE/t27"
+mkdir -p "$t"
+touch "$t/Hello_World.txt" "$t/Hello World.txt" "$t/Hello  World.txt"
+stdout=$(cd "$t" && "$TIDYFN" "Hello World.txt" "Hello  World.txt" 2>/dev/null)
+stderr=$(cd "$t" && "$TIDYFN" "Hello World.txt" "Hello  World.txt" 2>&1 1>/dev/null)
+if ! echo "$stdout" | grep -q '"Hello World.txt" "Hello_World_2.txt"'; then
+  fail "collision with unmentioned existing sibling not avoided" "Hello_World_2.txt" "$stdout"
+elif ! echo "$stdout" | grep -q '"Hello  World.txt" "Hello_World_3.txt"'; then
+  fail "collision between two explicit args not avoided" "Hello_World_3.txt" "$stdout"
+elif ! echo "$stderr" | grep -q 'collision avoided'; then
+  fail "missing collision warning on stderr" "collision avoided" "$stderr"
+else
+  pass
+fi
+
+# --- Test 28: explicit args in different dirs do not collide ---
+t="$TMPDIR_BASE/t28"
+mkdir -p "$t/dir_a" "$t/dir_b"
+touch "$t/dir_a/Same Name.txt" "$t/dir_b/Same Name.txt"
+out=$(run_in "$t" "dir_a/Same Name.txt" "dir_b/Same Name.txt")
+if echo "$out" | grep -q '_2'; then
+  fail "files in different dirs falsely collided" "no _2 suffix" "$out"
+elif ! echo "$out" | grep -q '"dir_a/Same Name.txt" "dir_a/Same_Name.txt"' || \
+     ! echo "$out" | grep -q '"dir_b/Same Name.txt" "dir_b/Same_Name.txt"'; then
+  fail "different-dir args not both renamed cleanly" "both Same_Name.txt" "$out"
+else
+  pass
+fi
+
+# --- Test 29: duplicate explicit args are deduplicated ---
+t="$TMPDIR_BASE/t29"
+mkdir -p "$t"
+touch "$t/Dup File.txt"
+out=$(run_in "$t" "Dup File.txt" "./Dup File.txt" "Dup File.txt")
+line_count=$(echo "$out" | grep -c '^mv ')
+if [ "$line_count" -ne 1 ]; then
+  fail "duplicate args emitted multiple mv commands" "1 mv line" "$out"
+else
+  pass
+fi
+
+# --- Test 30: case-only rename on explicit file arg uses two-step temp name ---
+t="$TMPDIR_BASE/t30"
+mkdir -p "$t"
+touch "$t/LICENSE.md"
+out=$(run_in "$t" "LICENSE.md")
+if ! echo "$out" | grep -q 'LICENSE.md.tidyfn_tmp.*"license.md"'; then
+  fail "case-only explicit arg missing two-step rename" "tidyfn_tmp -> license.md" "$out"
+elif echo "$out" | grep -q '_2'; then
+  fail "case-only explicit arg self-collided" "no _2 suffix" "$out"
+else
+  pass
+fi
+
+# --- Test 31: leading-dash filename via '--' emits executable 'mv --' ---
+t="$TMPDIR_BASE/t31"
+mkdir -p "$t"
+touch "$t/-leading dash.txt"
+stdout=$(cd "$t" && "$TIDYFN" -- "-leading dash.txt" 2>/dev/null)
+if ! echo "$stdout" | grep -q '^mv -- "-leading dash.txt" "leading_dash.txt"$'; then
+  fail "leading-dash filename did not emit mv --" 'mv -- "-leading dash.txt" "leading_dash.txt"' "$stdout"
+else
+  # Verify the generated command actually executes cleanly
+  (cd "$t" && sh -c "$stdout")
+  if [ -f "$t/leading_dash.txt" ] && [ ! -f "$t/-leading dash.txt" ]; then
+    pass
+  else
+    fail "generated mv -- command did not rename file" "leading_dash.txt exists" "$(ls -A "$t")"
+  fi
+fi
+
+# --- Test 32: missing file exits 1 and still processes valid files ---
+t="$TMPDIR_BASE/t32"
+mkdir -p "$t"
+touch "$t/Good Arg!.txt"
+rc=0
+stdout=$(cd "$t" && "$TIDYFN" "no_such_file.txt" "Good Arg!.txt" 2>/dev/null) || rc=$?
+stderr=$(cd "$t" && "$TIDYFN" "no_such_file.txt" "Good Arg!.txt" 2>&1 1>/dev/null) || true
+if [ "$rc" -ne 1 ]; then
+  fail "missing file arg did not exit 1" "exit code 1" "$rc"
+elif ! echo "$stdout" | grep -q '"Good Arg!.txt" "Good_Arg.txt"'; then
+  fail "valid file not processed alongside missing file" "Good_Arg.txt" "$stdout"
+elif ! echo "$stderr" | grep -q 'no_such_file.txt'; then
+  fail "missing file error not printed to stderr" "no_such_file.txt" "$stderr"
+else
+  pass
+fi
+
+# --- Test 33: directory arg without -r renames only the dir itself; with -r also recurses ---
+t="$TMPDIR_BASE/t33"
+mkdir -p "$t/Some.Album_(2026)" "$t/Other Dir"
+touch "$t/Some.Album_(2026)/Messy File.txt" "$t/Other Dir/Ignored File.txt"
+out_nor=$(run_in "$t" "./Some.Album_(2026)")
+out_r=$(run_in "$t" -r "Some.Album_(2026)/")
+file_line=$(echo "$out_r" | grep -n 'Messy File' | head -1 | cut -d: -f1)
+dir_line=$(echo "$out_r" | grep -n '"Some.Album_(2026)" "Some_Album_(2026)"' | head -1 | cut -d: -f1)
+if echo "$out_nor" | grep -q 'Messy File\|Other Dir\|Ignored File'; then
+  fail "dir arg without -r recursed or touched other dirs" "only dir rename" "$out_nor"
+elif ! echo "$out_nor" | grep -q '^mv "\./Some\.Album_(2026)" "\./Some_Album_(2026)"$'; then
+  fail "dir arg without -r did not rename dir itself" 'mv "./Some.Album_(2026)" "./Some_Album_(2026)"' "$out_nor"
+elif echo "$out_r" | grep -q 'Other Dir\|Ignored File'; then
+  fail "-r with dir arg touched unlisted dir" "no Other Dir" "$out_r"
+elif [ -z "$file_line" ] || [ -z "$dir_line" ] || [ "$file_line" -ge "$dir_line" ]; then
+  fail "-r with dir arg did not rename contents before dir" "file line < dir line" "$out_r"
+else
+  pass
+fi
+
+# --- Test 34: already-clean specified files/dirs produce no stdout and clean stderr note ---
+t="$TMPDIR_BASE/t34"
+mkdir -p "$t/clean_dir"
+touch "$t/clean_one.txt" "$t/Messy Unlisted.txt"
+stdout=$(cd "$t" && "$TIDYFN" "clean_one.txt" 2>/dev/null)
+stderr=$(cd "$t" && "$TIDYFN" "clean_one.txt" 2>&1 1>/dev/null)
+stdout_dir=$(cd "$t" && "$TIDYFN" "clean_dir" 2>/dev/null)
+stderr_dir=$(cd "$t" && "$TIDYFN" "clean_dir" 2>&1 1>/dev/null)
+stderr_dot=$(cd "$t" && "$TIDYFN" "." 2>&1 1>/dev/null)
+if [ -n "$stdout" ] || [ -n "$stdout_dir" ]; then
+  fail "clean explicit entry emitted stdout" "empty stdout" "$stdout / $stdout_dir"
+elif ! echo "$stderr" | grep -q 'sensible name' || ! echo "$stderr_dir" | grep -q 'sensible name'; then
+  fail "clean explicit entry missing stderr note" "sensible name message" "$stderr / $stderr_dir"
+elif ! echo "$stderr_dot" | grep -q 'Skipping directory'; then
+  fail "special dir '.' without -r missing skip note" "Skipping directory" "$stderr_dot"
+else
+  pass
+fi
+
+# --- Test 35: skip rules still apply to explicit args (dotfile, symlink, control char) ---
+t="$TMPDIR_BASE/t35"
+mkdir -p "$t"
+touch "$t/.hidden bad.txt" "$t/Real Bad.txt"
+ln -s "Real Bad.txt" "$t/link bad.txt"
+printf 'x' > "$t/$(printf 'Icon\r')"
+stdout=$(cd "$t" && "$TIDYFN" ".hidden bad.txt" "link bad.txt" "$(printf 'Icon\r')" "Real Bad.txt" 2>/dev/null)
+if echo "$stdout" | grep -q 'hidden\|link\|Icon'; then
+  fail "skipped explicit args emitted mv commands" "only Real Bad.txt" "$stdout"
+elif ! echo "$stdout" | grep -q '"Real Bad.txt" "Real_Bad.txt"'; then
+  fail "normal explicit arg not renamed alongside skipped args" "Real_Bad.txt" "$stdout"
+else
+  pass
+fi
+
+# --- Test 36: CLI option validation (-s with args, unknown flag, --help) ---
+t="$TMPDIR_BASE/t36"
+mkdir -p "$t"
+touch "$t/a.txt"
+rc_s=0; (cd "$t" && "$TIDYFN" -s "a.txt" >/dev/null 2>&1) || rc_s=$?
+rc_sr=0; (cd "$t" && "$TIDYFN" -s -r >/dev/null 2>&1) || rc_sr=$?
+rc_bad=0; (cd "$t" && "$TIDYFN" -z >/dev/null 2>&1) || rc_bad=$?
+rc_help=0; help_out=$("$TIDYFN" --help 2>&1) || rc_help=$?
+if [ "$rc_s" -ne 2 ] || [ "$rc_sr" -ne 2 ] || [ "$rc_bad" -ne 2 ]; then
+  fail "invalid CLI options did not exit 2" "2, 2, 2" "$rc_s, $rc_sr, $rc_bad"
+elif [ "$rc_help" -ne 0 ] || ! echo "$help_out" | grep -q 'Usage:'; then
+  fail "--help did not exit 0 with Usage" "exit 0 and Usage:" "$rc_help / $help_out"
+else
+  pass
+fi
+
+# --- Test 37: nested directory args are renamed child-first ---
+t="$TMPDIR_BASE/t37"
+mkdir -p "$t/A Dir/B Dir/C Dir" "$t/Hello World" "$t/Hello  World"
+stdout=$(cd "$t" && "$TIDYFN" "A Dir" "A Dir/B Dir" "A Dir/B Dir/C Dir" "Hello World" "Hello  World" 2>/dev/null)
+if (cd "$t" && eval "$stdout") >/dev/null 2>&1 && [ -d "$t/A_Dir/B_Dir/C_Dir" ] && \
+   [ -d "$t/Hello_World" ] && [ -d "$t/Hello_World_2" ] && \
+   echo "$stdout" | grep -q '"Hello World" "Hello_World"' && \
+   echo "$stdout" | grep -q '"Hello  World" "Hello_World_2"'; then
+  pass
+else
+  fail "nested directory args emitted in wrong order" "A_Dir/B_Dir/C_Dir and sibling order preserved" "$stdout"
+fi
+
+# --- Test 38: -r with overlapping args emits each rename once ---
+t="$TMPDIR_BASE/t38"
+mkdir -p "$t/A Dir/B Dir"
+touch "$t/A Dir/Bad File.txt"
+stdout=$(cd "$t" && "$TIDYFN" -r "A Dir" "A Dir/." "A Dir/Bad File.txt" "A Dir/B Dir" 2>/dev/null)
+n_file=$(echo "$stdout" | grep -c 'Bad File.txt' || true)
+n_bdir=$(echo "$stdout" | grep -c 'B Dir' || true)
+if [ "$n_file" -ne 1 ] || [ "$n_bdir" -ne 1 ]; then
+  fail "overlapping -r args emitted duplicate renames" "1 line each for Bad File.txt and B Dir" "$stdout"
+elif (cd "$t" && eval "$stdout") >/dev/null 2>&1 && [ -f "$t/A_Dir/Bad_File.txt" ] && [ -d "$t/A_Dir/B_Dir" ]; then
+  pass
+else
+  fail "overlapping -r args produced commands that fail" "A_Dir/Bad_File.txt and A_Dir/B_Dir" "$stdout"
+fi
+
+# --- Test 39: unlistable parent directory emits no mv and exits 1 ---
+if [ "$(id -u)" -ne 0 ]; then
+  t="$TMPDIR_BASE/t39"
+  mkdir -p "$t/d"
+  touch "$t/d/Hello World.txt" "$t/d/Hello_World.txt"
+  chmod 311 "$t/d"
+  rc=0
+  stdout=$(cd "$t" && "$TIDYFN" "d/Hello World.txt" 2>/dev/null) || rc=$?
+  stderr=$(cd "$t" && "$TIDYFN" "d/Hello World.txt" 2>&1 1>/dev/null) || true
+  chmod 755 "$t/d"
+  if [ -n "$stdout" ] || [ "$rc" -ne 1 ]; then
+    fail "unlistable parent still emitted mv" "no output, exit 1" "rc=$rc / $stdout"
+  elif echo "$stderr" | grep -q 'sensible name'; then
+    fail "unlistable parent printed spurious 'sensible name' message" "collision error only" "$stderr"
+  else
+    pass
+  fi
+fi
+
+# --- Test 40: control character in the directory part of an explicit arg ---
+t="$TMPDIR_BASE/t40"
+d=$(printf 'bad\rdir')
+mkdir -p "$t/$d"
+touch "$t/$d/Messy File.txt"
+stdout_file=$(cd "$t" && "$TIDYFN" "$d/Messy File.txt" 2>/dev/null)
+stdout_dot=$(cd "$t" && "$TIDYFN" -r "$d/." 2>/dev/null)
+stderr_file=$(cd "$t" && "$TIDYFN" "$d/Messy File.txt" 2>&1 1>/dev/null)
+if [ -n "$stdout_file" ] || [ -n "$stdout_dot" ]; then
+  fail "control character in directory part still emitted mv" "no output" "$stdout_file / $stdout_dot"
+elif ! echo "$stderr_file" | grep -q 'control character'; then
+  fail "control character in directory part missing stderr warning" "control character warning" "$stderr_file"
+else
+  pass
+fi
+
 # --- Summary ---
 total=$((PASS + FAIL))
 printf "\n%d/%d integration tests passed\n" "$PASS" "$total"
